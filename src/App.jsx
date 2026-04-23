@@ -542,11 +542,12 @@ const App = () => {
     return () => clearTimeout(timeout);
   }, []);
 
-  // Update the infinite scroll useEffect
+  // Update the infinite scroll useEffect — only fetch more Pexels images on home view
   useEffect(() => {
     if (observer.current) observer.current.disconnect();
-    observer.current = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting && entries.length < MAX_PREFETCH_ENTRIES) {
+    if (currentView !== 'home') return; // no infinite scroll on saved view
+    observer.current = new IntersectionObserver((observedEntries) => {
+      if (observedEntries[0].isIntersecting && entries.length < MAX_PREFETCH_ENTRIES) {
         setPage(prev => prev + 1);
         fetchPexelsImages(page + 1);
       }
@@ -554,7 +555,43 @@ const App = () => {
     if (lastEntryRef.current) {
       observer.current.observe(lastEntryRef.current);
     }
-  }, [entries, page]);
+  }, [entries, page, currentView]);
+
+  // Normalize a Firebase pin into the same shape as a Pexels entry
+  const normalizePinToEntry = (pin) => ({
+    id: pin.id,
+    title: pin.title || 'Untitled',
+    description: pin.description || '',
+    date: pin.timestamp?.toDate?.() ? pin.timestamp.toDate().toISOString() : new Date().toISOString(),
+    media: pin.imageUrl,
+    width: pin.width || 800,
+    height: pin.height || 600,
+    highResMedia: pin.imageUrl,
+    user: {
+      name: pin.userEmail || 'Unknown',
+      profileImage: pin.userPhotoURL || `https://i.pravatar.cc/150?u=${pin.userId}`,
+      username: (pin.userEmail || 'unknown').split('@')[0],
+    },
+    likes: pin.likes || 0,
+    downloads: pin.saves || 0,
+    tags: pin.tags || [],
+    isFirebasePin: true,
+  });
+
+  // Build the list of entries to display based on current view
+  const displayEntries = React.useMemo(() => {
+    if (currentView === 'saved') {
+      // In saved view, show only the user's saved Firebase pins
+      return pins.map(normalizePinToEntry);
+    }
+    // In home view, show Firebase pins first, then Pexels entries
+    const normalizedPins = pins.map(normalizePinToEntry);
+    // Deduplicate by id in case of overlap
+    const pexelsOnly = entries.filter(
+      (e) => !normalizedPins.some((p) => p.id === e.id)
+    );
+    return [...normalizedPins, ...pexelsOnly];
+  }, [currentView, pins, entries]);
 
   const breakpointColumnsObj = {
     default: 6,
@@ -1467,16 +1504,35 @@ const App = () => {
               animation: "spin 1s linear infinite"
             }} />
           </div>
+        ) : displayEntries.length === 0 ? (
+          <div style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            minHeight: "300px",
+            color: theme.secondaryText,
+            gap: "1rem",
+          }}>
+            <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke={theme.secondaryText} strokeWidth="1.5">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+            <p style={{ fontSize: "1.1rem", margin: 0 }}>
+              {currentView === 'saved' ? 'No saved pins yet. Save some pins to see them here!' : 'No photos to display.'}
+            </p>
+          </div>
         ) : (
           <Masonry
             breakpointCols={breakpointColumnsObj}
             className="masonry-grid"
             columnClassName="masonry-grid_column"
           >
-            {entries.map((entry, index) => (
+            {displayEntries.map((entry, index) => (
               <div
                 key={entry.id}
-                ref={index === entries.length - 1 ? lastEntryRef : null}
+                ref={index === displayEntries.length - 1 ? lastEntryRef : null}
                 style={{
                   marginBottom: "16px",
                   borderRadius: "16px",
